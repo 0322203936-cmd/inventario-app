@@ -52,6 +52,13 @@ def get_pool():
             min_size=0,
             max_size=6,
             timeout=30,
+            # Neon puede cerrar conexiones existentes durante reinicios,
+            # mantenimiento o cambios administrativos.  Sin esta validacion
+            # el pool puede entregar una conexion marcada como BAD al request.
+            check=ConnectionPool.check_connection,
+            max_lifetime=300,
+            max_idle=300,
+            reconnect_timeout=30,
             kwargs={"row_factory": dict_row},
             open=True,
         )
