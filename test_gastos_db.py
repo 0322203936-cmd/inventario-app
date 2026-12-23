@@ -146,6 +146,31 @@ class Pruebas(unittest.TestCase):
         self.assertEqual(self.web.get("/api/foto", query_string={"path": ruta}).status_code, 404)
         self.assertEqual(self.archivos(), antes)
 
+    def test_fotos_anteriores_salen_de_la_pc(self):
+        sp = "requerimiento vs proyeccion/WALMEX/Gastos/2026-08/COMIDA/Ruta 1 ñ.jpg"
+        sb = "https://x.supabase.co/storage/v1/object/public/gastos-fotos/2026-07/OTROS/Ruta%202.jpg?t=1"
+        falta = "requerimiento vs proyeccion/WALMEX/Gastos/2026-07/OTROS/no.jpg"
+        sube = "requerimiento vs proyeccion/WALMEX/Gastos/../../fuera.jpg"
+        self.enviar(captura())
+        with gastos_db._get_pool().connection() as con:
+            gid = con.execute("SELECT min(id) AS id FROM gastos").fetchone()["id"]
+            for n, ruta in enumerate((sp, sb, falta, sube), 10):
+                con.execute("INSERT INTO gastos_fotos (gasto_id, posicion, ruta) VALUES (%s,%s,%s)", (gid, n, ruta))
+        jpg = base64.b64decode(foto().partition(",")[2])
+        base = Path(_tmp.name)
+        for archivo in ("historico/2026-08/COMIDA/Ruta 1 ñ.jpg", "historico/2026-07/OTROS/Ruta 2.jpg"):
+            (base / archivo).parent.mkdir(parents=True, exist_ok=True)
+            (base / archivo).write_bytes(jpg)
+        with mock.patch.object(choferes, "_get_sp_token", side_effect=AssertionError("uso SharePoint")):
+            for ruta in (sp, sb):
+                r = self.web.get("/api/foto", query_string={"path": ruta})
+                self.assertEqual((r.status_code, r.data), (200, jpg))
+                chica = self.web.get("/api/foto", query_string={"path": ruta, "thumb": "1"})
+                self.assertEqual(cv2.imdecode(np.frombuffer(chica.data, np.uint8), 1).shape, (270, 360, 3))
+            sin_registro = sp.replace("Ruta 1", "Otra")
+            for ruta in (falta, sube, sin_registro):
+                self.assertEqual(self.web.get("/api/foto", query_string={"path": ruta}).status_code, 404)
+
     def test_no_abre_otros_archivos(self):
         for ruta in ("pc:../../app.py", "pc:C:/Windows/win.ini", "pc:gastos/nada.jpg"):
             self.assertEqual(self.web.get("/api/foto", query_string={"path": ruta}).status_code, 404)

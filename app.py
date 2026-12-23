@@ -1106,11 +1106,13 @@ def api_foto():
 
     try:
         wants_thumb = request.args.get("thumb") == "1"
-        if ruta.startswith(gastos_db.PREFIJO):
-            content = gastos_db.leer_foto(ruta) if gastos_db.activo() else None
+        # Con los gastos en la PC, todas las fotos (nuevas y anteriores) salen de
+        # ahi. SharePoint solo se usa si la app se regresa al Excel.
+        if gastos_db.activo() or ruta.startswith(gastos_db.PREFIJO):
+            content = gastos_db.leer_foto(ruta, wants_thumb) if gastos_db.activo() else None
             if content is None:
                 return "Imagen no encontrada", 404
-            resp = make_response(_thumbnail_bytes(content) if wants_thumb else content)
+            resp = make_response(content)
             resp.headers["Content-Type"] = "image/jpeg"
             resp.headers["Cache-Control"] = "private, max-age=86400"
             resp.headers["X-Content-Type-Options"] = "nosniff"

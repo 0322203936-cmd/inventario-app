@@ -43,8 +43,8 @@ def editar_gasto(categorias, viaticos=None):
     _pedir("POST", "/v1/gastos/editar", lectura=25, json={"categorias": categorias, "viaticos": viaticos})
 
 
-def leer_foto(ruta):
-    r = _pedir("GET", "/v1/foto", lectura=25, params={"ruta": ruta})
+def leer_foto(ruta, miniatura=False):
+    r = _pedir("GET", "/v1/foto", lectura=25, params={"ruta": ruta, "miniatura": "1" if miniatura else "0"})
     return r.content if r.status_code == 200 else None
 
 

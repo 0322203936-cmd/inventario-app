@@ -52,6 +52,8 @@ class Remoto(unittest.TestCase):
         self.assertEqual(self.web.get("/reporte").status_code, 200)
         foto = g["fotos"][0]
         self.assertEqual(self.web.get("/api/foto", query_string={"path": foto}).status_code, 200)
+        grande, chica = (self.web.get("/api/foto", query_string={"path": foto, "thumb": t}).data for t in "01")
+        self.assertLess(len(chica), len(grande))
         r = self.web.post("/api/editar_gasto", json={"password": CLAVE, "viaticos": 700, "categorias": {
             "COMIDA": {"monto": 75.25, "row_nums": g["detalles"]["COMIDA"]["row_nums"]}}})
         self.assertTrue(r.get_json()["ok"])

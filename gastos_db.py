@@ -5,6 +5,8 @@ usando el Excel de SharePoint como siempre.
 
 Las fotos se guardan como archivos en GASTOS_FOTOS_DIR; en la base solo queda
 su ruta relativa con el prefijo "pc:" (ej. pc:gastos/2026-12/<archivo>.jpg).
+Las fotos anteriores conservan en la base su ruta original de SharePoint o
+Supabase; su copia esta en la subcarpeta "historico".
 """
 import base64
 import binascii
@@ -14,11 +16,14 @@ import threading
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
+from urllib.parse import unquote
 
 from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 PREFIJO = "pc:"
+SHAREPOINT_GASTOS = "requerimiento vs proyeccion/WALMEX/Gastos/"
+SUPABASE_GASTOS = "/storage/v1/object/public/gastos-fotos/"
 CATEGORIAS = ("casetas", "comida", "otros")
 ZONA = "America/Tijuana"
 MAX_FOTO_BYTES = 15 * 1024 * 1024
@@ -313,20 +318,43 @@ def editar_gasto(categorias, viaticos=None):
 
 # ── Fotos ─────────────────────────────────────────────────────────────────────
 
-def leer_foto(ruta):
+def _archivo_relativo(ruta):
+    """Donde esta la foto dentro de GASTOS_FOTOS_DIR."""
+    if ruta.startswith(PREFIJO):
+        return ruta[len(PREFIJO):]
+    if SUPABASE_GASTOS in ruta:
+        ruta = unquote(ruta.split(SUPABASE_GASTOS, 1)[1].split("?", 1)[0])
+    return "historico/" + ruta.lstrip("/").removeprefix(SHAREPOINT_GASTOS)
+
+
+def _miniatura(contenido, lado=360, calidad=68):
+    import cv2
+    import numpy as np
+    imagen = cv2.imdecode(np.frombuffer(contenido, dtype=np.uint8), cv2.IMREAD_COLOR)
+    if imagen is None:
+        return contenido
+    alto, ancho = imagen.shape[:2]
+    escala = min(1.0, lado / max(alto, ancho))
+    if escala < 1.0:
+        imagen = cv2.resize(imagen, (max(1, round(ancho * escala)), max(1, round(alto * escala))),
+                            interpolation=cv2.INTER_AREA)
+    ok, chica = cv2.imencode(".jpg", imagen, [cv2.IMWRITE_JPEG_QUALITY, calidad])
+    return chica.tobytes() if ok else contenido
+
+
+def leer_foto(ruta, miniatura=False):
     """Contenido de una foto registrada, o None. Nunca abre archivos que no esten en la base."""
-    if not ruta.startswith(PREFIJO):
-        return None
     with _get_pool().connection() as con:
         if not con.execute(
             "SELECT 1 FROM gastos_fotos WHERE ruta = %s AND eliminada_en IS NULL", [ruta]
         ).fetchone():
             return None
     base = carpeta_fotos()
-    archivo = (base / ruta[len(PREFIJO):]).resolve()
+    archivo = (base / _archivo_relativo(ruta)).resolve()
     if not archivo.is_relative_to(base) or not archivo.is_file():
         return None
-    return archivo.read_bytes()
+    contenido = archivo.read_bytes()
+    return _miniatura(contenido) if miniatura else contenido
 
 
 def eliminar_foto(ruta):

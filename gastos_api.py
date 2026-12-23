@@ -80,7 +80,7 @@ def editar():
 @app.get("/v1/foto")
 @solo("choferes")
 def foto():
-    contenido = gastos_db.leer_foto(request.args.get("ruta", ""))
+    contenido = gastos_db.leer_foto(request.args.get("ruta", ""), request.args.get("miniatura") == "1")
     if contenido is None:
         return jsonify({"msg": "Imagen no encontrada"}), 404
     return Response(contenido, mimetype="image/jpeg")
