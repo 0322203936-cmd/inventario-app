@@ -5,8 +5,15 @@ Se usa cuando la app corre fuera de la PC, con GASTOS_API_URL y GASTOS_API_CLAVE
 import os
 
 import requests
+from requests.adapters import HTTPAdapter
+from urllib3.util import Retry
 
 PREFIJO = "pc:"
+
+# Un reporte pide muchas fotos seguidas: reusar la conexion evita abrir una por foto.
+# Si la conexion guardada ya se cerro, se reintenta una vez (solo es lectura).
+_fotos = requests.Session()
+_fotos.mount("https://", HTTPAdapter(pool_maxsize=8, max_retries=Retry(total=1, connect=0, read=1)))
 
 
 class DatosInvalidos(ValueError):
@@ -17,9 +24,9 @@ def activo():
     return bool(os.environ.get("GASTOS_API_URL"))
 
 
-def _pedir(metodo, ruta, lectura=50, **kwargs):
+def _pedir(metodo, ruta, lectura=50, cliente=requests, **kwargs):
     # El celular espera 60 segundos; aqui se corta antes para poder avisarle.
-    r = requests.request(
+    r = cliente.request(
         metodo, os.environ["GASTOS_API_URL"].rstrip("/") + ruta,
         headers={"Authorization": f"Bearer {os.environ['GASTOS_API_CLAVE_CHOFERES']}"},
         timeout=(5, lectura), allow_redirects=False, **kwargs,
@@ -44,7 +51,7 @@ def editar_gasto(categorias, viaticos=None):
 
 
 def leer_foto(ruta, miniatura=False):
-    r = _pedir("GET", "/v1/foto", lectura=25, params={"ruta": ruta, "miniatura": "1" if miniatura else "0"})
+    r = _pedir("GET", "/v1/foto", lectura=12, cliente=_fotos, params={"ruta": ruta, "miniatura": "1" if miniatura else "0"})
     return r.content if r.status_code == 200 else None
 
 
