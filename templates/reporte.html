@@ -563,11 +563,12 @@
         .foto-modal-close:hover { background: rgba(255,255,255,0.2); }
 
         #fotoModalImg {
+            height: 65vh;
             max-width: 92%;
-            max-height: 65vh;
             border-radius: 10px;
             object-fit: contain;
         }
+        #fotoModalEstado { color: rgba(255,255,255,0.75); font-size: 13px; min-height: 18px; }
 
         .foto-monto-container {
             background: rgba(255,255,255,0.08);
@@ -927,6 +928,7 @@
 <div class="foto-modal" id="fotoModal" onclick="cerrarModal()">
     <button class="foto-modal-close" onclick="cerrarModal()">✕</button>
     <img id="fotoModalImg" src="" alt="Ticket Ampliado" onclick="event.stopPropagation()">
+    <div id="fotoModalEstado" role="status"></div>
 
     <div class="foto-monto-container" id="fotoMontoContainer" onclick="event.stopPropagation()">
         <span class="foto-monto-label">Monto: $</span>
@@ -967,8 +969,41 @@
         return pwd;
     }
 
+    // Muestra al instante la miniatura del mismo ticket y la cambia por la grande cuando llega.
+    let fotoAbierta = 0;
+    function mostrarFotoGrande(src, miniatura) {
+        const turno = ++fotoAbierta;
+        const visor = document.getElementById('fotoModalImg');
+        const estado = document.getElementById('fotoModalEstado');
+        const lista = miniatura && miniatura.complete && miniatura.naturalWidth > 0;
+        // Nunca dejar visible el ticket anterior: se podria sumar el monto equivocado.
+        visor.src = lista ? miniatura.src : 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+        estado.textContent = 'Cargando foto…';
+
+        const cargar = (url, reintentar) => {
+            const grande = new Image();
+            grande.onload = () => {
+                if (turno !== fotoAbierta) return;
+                visor.src = url;
+                estado.textContent = '';
+                // Se adelantan las dos siguientes del mismo grupo.
+                let otra = miniatura && miniatura.nextElementSibling;
+                for (let i = 0; i < 2 && otra; i++, otra = otra.nextElementSibling) {
+                    if (otra.dataset.full) new Image().src = otra.dataset.full;
+                }
+            };
+            grande.onerror = () => {
+                if (turno !== fotoAbierta) return;
+                if (reintentar) cargar(`${src}${src.includes('?') ? '&' : '?'}retry=${Date.now()}`, false);
+                else estado.textContent = 'No se pudo cargar la foto grande. Ciérrala e intenta de nuevo.';
+            };
+            grande.src = url;
+        };
+        cargar(src, true);
+    }
+
     function abrirModal(src, cardNum, cat, imgElement) {
-        document.getElementById('fotoModalImg').src = src;
+        mostrarFotoGrande(src, imgElement);
         let montoPrevio = imgElement ? (imgElement.getAttribute('data-monto') || '') : '';
         document.getElementById('fotoMontoInput').value = montoPrevio;
         document.getElementById('fotoMontoStatus').style.display = 'none';
@@ -1072,6 +1107,7 @@
 
     function cerrarModal() {
         document.getElementById('fotoModal').classList.remove('open');
+        fotoAbierta++;
     }
 
     function limpiarFecha() {
