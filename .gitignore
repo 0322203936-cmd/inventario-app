@@ -23,3 +23,7 @@ credentials.json
 
 # Archivos temporales o descargas
 *.log
+
+logs/
+servidor_local/.apagar
+servidor_local/.reiniciar

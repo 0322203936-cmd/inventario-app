@@ -7,7 +7,7 @@
  * - Si no hay red → sirve desde caché sin error
  */
 
-const CACHE_NAME    = 'inventario-v7';
+const CACHE_NAME    = 'inventario-v8';
 const STATIC_ASSETS = [
     '/',
     '/inventario',

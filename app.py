@@ -10,6 +10,10 @@ import threading
 from collections import OrderedDict
 from urllib.parse import quote, quote_plus, unquote, urlsplit
 from neon_db import database_client, get_invoice_capture_state, reset_invoice_capture
+if os.environ.get("GASTOS_API_URL"):
+    import gastos_remoto as gastos_db  # la app corre fuera de la PC
+else:
+    import gastos_db
 import cv2
 import numpy as np
 import re
@@ -983,6 +987,26 @@ def procesar_gastos(pendiente):
         print(f"[GASTOS] Excepcion: {e}")
 
 
+def _guardar_gastos_postgres(pendientes):
+    """Guarda cada captura y contesta cuales quedaron, para que el celular solo borre esas."""
+    guardados, errores = [], []
+    for p in pendientes:
+        envio = p.get("envio_id") if isinstance(p, dict) else None
+        try:
+            gastos_db.guardar_gasto(p)
+            guardados.append(envio)
+        except gastos_db.DatosInvalidos as e:
+            errores.append({"envio_id": envio, "msg": str(e)})
+        except Exception as e:
+            print(f"[GASTOS PG] No se guardo {envio}: {e}")
+            errores.append({"envio_id": envio, "msg": "No se pudo guardar. Intenta de nuevo."})
+    cuerpo = {"ok": not errores, "sincronizados": len(guardados), "guardados": guardados}
+    if errores:
+        cuerpo["errores"] = errores
+        cuerpo["msg"] = errores[0]["msg"]
+    return jsonify(cuerpo)
+
+
 @app.route("/gastos/sync", methods=["POST"])
 def gastos_sync():
     """
@@ -997,6 +1021,9 @@ def gastos_sync():
         pendientes = data["pendientes"]
         if not pendientes:
             return jsonify({"ok": True, "sincronizados": 0})
+
+        if gastos_db.activo():
+            return _guardar_gastos_postgres(pendientes)
 
         for p in pendientes:
             t = threading.Thread(target=procesar_gastos, args=(p,), daemon=True)
@@ -1079,6 +1106,15 @@ def api_foto():
 
     try:
         wants_thumb = request.args.get("thumb") == "1"
+        if ruta.startswith(gastos_db.PREFIJO):
+            content = gastos_db.leer_foto(ruta) if gastos_db.activo() else None
+            if content is None:
+                return "Imagen no encontrada", 404
+            resp = make_response(_thumbnail_bytes(content) if wants_thumb else content)
+            resp.headers["Content-Type"] = "image/jpeg"
+            resp.headers["Cache-Control"] = "private, max-age=86400"
+            resp.headers["X-Content-Type-Options"] = "nosniff"
+            return resp
         legacy_path = _legacy_object_path(ruta) if ruta.startswith(("http://", "https://")) else None
         if legacy_path and legacy_path.startswith(f"{SP_GASTOS_FOLDER}/"):
             stable_path = legacy_path
@@ -1151,7 +1187,16 @@ def api_foto():
 
 @app.route("/reporte")
 def reporte():
-    """Muestra el reporte de gastos leyendo la hoja Gastos."""
+    """Muestra el reporte de gastos (PostgreSQL si esta activo; si no, la hoja de Excel)."""
+    if gastos_db.activo():
+        try:
+            gastos = gastos_db.obtener_reporte()
+        except Exception as e:
+            print(f"[REPORTE PG] {e}")
+            return "<h2>No se pudo cargar el reporte. Intenta de nuevo.</h2>", 503
+        resp = make_response(render_template("reporte.html", gastos=gastos, tiendas=TIENDAS))
+        resp.headers["Cache-Control"] = "no-cache"
+        return resp
     try:
         token = _get_sp_token()
         gastos = []
@@ -1321,7 +1366,17 @@ def api_editar_gasto():
     
     if not categorias:
         return jsonify({"ok": False, "msg": "No hay datos para editar."}), 400
-        
+
+    if gastos_db.activo():
+        try:
+            gastos_db.editar_gasto(categorias, data.get("viaticos"))
+            return jsonify({"ok": True})
+        except (gastos_db.DatosInvalidos, TypeError, ValueError) as e:
+            return jsonify({"ok": False, "msg": str(e)}), 400
+        except Exception as e:
+            print(f"[EDITAR PG] {e}")
+            return jsonify({"ok": False, "msg": "No se pudo guardar. Intenta de nuevo."}), 500
+
     try:
         token = _get_sp_token()
         if not token:
@@ -1417,7 +1472,12 @@ def api_eliminar_foto():
     foto_path = data.get("foto_path")
     if not foto_path:
         return jsonify({"ok": False, "msg": "No se proporcionó la ruta de la foto."}), 400
-        
+
+    if gastos_db.activo():
+        if gastos_db.eliminar_foto(foto_path):
+            return jsonify({"ok": True, "msg": "Foto eliminada correctamente."})
+        return jsonify({"ok": False, "msg": "Foto no encontrada en los registros."}), 404
+
     try:
         token = _get_sp_token()
         if not token:

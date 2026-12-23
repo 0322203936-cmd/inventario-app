@@ -797,6 +797,8 @@ function cerrarModal() {
 
 // ── Guardar ───────────────────────────────────────────────────────────────────
 let _enviando = false;
+// Se conserva si hay que reintentar, para que el mismo gasto no se guarde dos veces.
+let _envioId = offlineApp.nuevoEnvioId();
 
 async function guardarGastos() {
     if (_enviando) return;
@@ -851,6 +853,7 @@ async function guardarGastos() {
 
         const payload = {
             tipo: 'gastos',
+            envio_id: _envioId,
             tienda, usuario, fecha, fecha_reg,
             casetas: { fotos: fotos.casetas, monto: monto_casetas, comentario: comentario_casetas },
             comida:  { fotos: fotos.comida,  monto: monto_comida,  comentario: comentario_comida  },
@@ -869,7 +872,7 @@ async function guardarGastos() {
             });
             const data = await res.json();
             if (data.ok) {
-                offlineApp.mostrarToast(`✅ ${totalFotos} foto${totalFotos !== 1 ? 's' : ''} subida${totalFotos !== 1 ? 's' : ''} a SharePoint`);
+                offlineApp.mostrarToast(`✅ ${totalFotos} foto${totalFotos !== 1 ? 's' : ''} subida${totalFotos !== 1 ? 's' : ''}`);
                 limpiarFormulario();
             } else {
                 throw new Error(data.msg || 'Error del servidor');
@@ -884,7 +887,7 @@ async function guardarGastos() {
             setTimeout(async () => {
                 const n = await offlineApp.syncGastosPendientes();
                 if (n > 0) {
-                    offlineApp.mostrarToast(`✅ ${n} gasto${n !== 1 ? 's' : ''} sincronizado${n !== 1 ? 's' : ''} con SharePoint`);
+                    offlineApp.mostrarToast(`✅ ${n} gasto${n !== 1 ? 's' : ''} sincronizado${n !== 1 ? 's' : ''}`);
                     offlineApp.actualizarBannerOffline();
                 }
             }, 20000);
@@ -909,6 +912,7 @@ async function guardarGastos() {
 
 // ── Limpiar formulario ────────────────────────────────────────────────────────
 function limpiarFormulario() {
+    _envioId = offlineApp.nuevoEnvioId();
     fotos.casetas = [];
     fotos.comida  = [];
     fotos.otros   = [];
@@ -926,6 +930,11 @@ function cancelar() {
 
 // ── Banner y SW ───────────────────────────────────────────────────────────────
 offlineApp.actualizarBannerOffline();
+
+// Al abrir la pantalla se envia lo que haya quedado pendiente en el celular.
+offlineApp.syncGastosPendientes().then(n => {
+    if (n > 0) offlineApp.mostrarToast(`✅ ${n} gasto${n !== 1 ? 's' : ''} sincronizado${n !== 1 ? 's' : ''}`);
+});
 
 if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js', { scope: '/' })

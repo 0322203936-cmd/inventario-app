@@ -253,6 +253,30 @@ async function limpiarGastosPendientes() {
     });
 }
 
+/**
+ * Quita del celular solo los gastos que el servidor confirmo.
+ */
+async function borrarGastosPendientes(claves) {
+    const db    = await abrirDB();
+    const tx    = db.transaction(STORE_GASTOS, 'readwrite');
+    const store = tx.objectStore(STORE_GASTOS);
+    claves.forEach(clave => store.delete(clave));
+    return new Promise((resolve, reject) => {
+        tx.oncomplete = () => resolve();
+        tx.onerror    = () => reject(tx.error);
+        tx.onabort    = () => reject(tx.error);
+    });
+}
+
+/**
+ * Identificador unico de una captura: si se reenvia, el servidor no la duplica.
+ */
+function nuevoEnvioId() {
+    if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
+    const b = crypto.getRandomValues(new Uint8Array(16));
+    return Array.from(b, x => x.toString(16).padStart(2, '0')).join('');
+}
+
 let _sincronizandoGastos = false;
 
 /**
@@ -261,6 +285,7 @@ let _sincronizandoGastos = false;
 async function syncGastosPendientes() {
     if (_sincronizandoGastos) return 0;
     _sincronizandoGastos = true;
+    let enviados = 0;
 
     try {
         const pendientes = await leerGastosPendientes();
@@ -269,24 +294,29 @@ async function syncGastosPendientes() {
         const online = await isOnline();
         if (!online) return 0;
 
-        const res = await fetch('/gastos/sync', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ pendientes }),
-            signal: AbortSignal.timeout(60000)
-        });
-
-        if (res.ok) {
-            const data = await res.json();
+        // Uno por uno: si alguno falla, los demas si se guardan y ese se queda en el celular.
+        for (const { id, _guardadoEn, ...gasto } of pendientes) {
+            if (!gasto.envio_id) {
+                gasto.envio_id = `offline-${String(_guardadoEn).replace(/[^0-9A-Za-z]/g, '')}-${id}`;
+            }
+            const res = await fetch('/gastos/sync', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ pendientes: [gasto] }),
+                signal: AbortSignal.timeout(60000)
+            });
+            const data = res.ok ? await res.json() : { ok: false, msg: `HTTP ${res.status}` };
             if (data.ok) {
-                await limpiarGastosPendientes();
-                return pendientes.length;
+                await borrarGastosPendientes([id]);
+                enviados++;
+            } else {
+                console.warn('[Gastos Offline] No se guardo:', data.msg);
             }
         }
-        return 0;
+        return enviados;
     } catch (err) {
         console.warn('[Gastos Offline] Error al sincronizar:', err);
-        return 0;
+        return enviados;
     } finally {
         _sincronizandoGastos = false;
     }
@@ -481,5 +511,6 @@ window.offlineApp = {
     leerGastosPendientes,
     contarGastosPendientes,
     limpiarGastosPendientes,
-    syncGastosPendientes
+    syncGastosPendientes,
+    nuevoEnvioId
 };
